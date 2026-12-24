@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Email Rewriter · AI 英文邮件改写器</title>
+<style>
+  /* ===== 界面样式（先不用管，跑通后再来改） ===== */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #0f1115;
+    color: #e6e6e6;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    padding: 40px 16px;
+  }
+  .container { width: 100%; max-width: 640px; }
+  h1 { font-size: 28px; margin-bottom: 6px; }
+  .sub { color: #8b93a3; margin-bottom: 24px; font-size: 14px; }
+
+  .key-row { display: flex; gap: 8px; margin-bottom: 20px; align-items: center; flex-wrap: wrap; }
+  .key-row input { flex: 1; min-width: 220px; }
+  #keyStatus { font-size: 12px; color: #8b93a3; }
+
+  label { display: block; font-size: 13px; color: #aeb6c4; margin: 16px 0 6px; }
+  textarea, input {
+    width: 100%;
+    background: #1a1e27;
+    border: 1px solid #2c3342;
+    border-radius: 10px;
+    color: #e6e6e6;
+    padding: 12px;
+    font-size: 14px;
+    font-family: inherit;
+  }
+  textarea { resize: vertical; min-height: 110px; }
+  textarea:focus, input:focus { outline: none; border-color: #4c8dff; }
+
+  .tone-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+  .tone {
+    background: #1a1e27;
+    border: 1px solid #2c3342;
+    color: #aeb6c4;
+    padding: 7px 14px;
+    border-radius: 20px;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .tone.active { background: #4c8dff; border-color: #4c8dff; color: #fff; }
+
+  button#rewrite {
+    width: 100%;
+    margin-top: 20px;
+    padding: 13px;
+    background: #4c8dff;
+    border: none;
+    border-radius: 10px;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button#rewrite:hover { background: #3d7bf0; }
+  button#copy, .key-row button {
+    background: #262c39;
+    border: 1px solid #2c3342;
+    color: #e6e6e6;
+    padding: 8px 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  #status { margin-top: 12px; font-size: 13px; min-height: 20px; color: #ffd166; }
+  #output { margin-top: 0; background: #141822; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>📧 Email Rewriter</h1>
+  <p class="sub">输入英文 → 选择语气 → 一键改写 · Day 1 原型</p>
+
+  <!-- 第一步：粘贴你的 API Key（sk- 开头），只保存在你自己电脑的浏览器里 -->
+  <div class="key-row">
+    <input type="password" id="apiKey" placeholder="粘贴 DeepSeek API Key（sk-开头）">
+    <button id="saveKey">保存 Key</button>
+    <span id="keyStatus"></span>
+  </div>
+
+  <label>原文（粘贴你要改写的英文）</label>
+  <textarea id="input" placeholder="例如：I want ask you about the meeting time, please reply me soon"></textarea>
+
+  <div class="tone-row">
+    <span style="font-size:13px;color:#aeb6c4;">语气：</span>
+    <button class="tone active" data-tone="formal">正式 Formal</button>
+    <button class="tone" data-tone="concise">简洁 Concise</button>
+    <button class="tone" data-tone="friendly">友好 Friendly</button>
+  </div>
+
+  <button id="rewrite">✍️ 改写</button>
+  <div id="status"></div>
+
+  <label>改写结果</label>
+  <textarea id="output" readonly placeholder="结果会显示在这里"></textarea>
+  <button id="copy">📋 复制结果</button>
+</div>
+
+<script>
+/* =====================================================
+   这里是程序逻辑。跑通之后，试着改几个地方：
+   - systemPrompts 里的话术（决定改写风格）
+   - MODEL / temperature 参数
+   ===================================================== */
+
+// ===== 1. 配置 =====
+const API_BASE = 'https://api.deepseek.com';
+const MODEL = 'deepseek-chat';
+
+let apiKey = localStorage.getItem('ds_api_key') || '';
+let tone = 'formal';
+
+// ===== 2. API Key 的保存与读取 =====
+const keyInput = document.getElementById('apiKey');
+const keyStatus = document.getElementById('keyStatus');
+if (apiKey) { keyInput.value = apiKey; keyStatus.textContent = '✅ 已保存'; }
+
+document.getElementById('saveKey').addEventListener('click', () => {
+  const k = keyInput.value.trim();
+  if (!k) { keyStatus.textContent = '⚠️ 请输入 key'; return; }
+  apiKey = k;
+  localStorage.setItem('ds_api_key', k);
+  keyStatus.textContent = '✅ 已保存（只存在你自己电脑上）';
+});
+
+// ===== 3. 三种语气的"系统提示词"（改这里就能改改写风格） =====
+const systemPrompts = {
+  formal: "You are a professional English editor. Rewrite the user's text into formal, polished business English. Output ONLY the rewritten text, no explanations.",
+  concise: "You are a professional English editor. Rewrite the user's text into concise, clear business English, as short as possible while keeping the full meaning. Output ONLY the rewritten text, no explanations.",
+  friendly: "You are a professional English editor. Rewrite the user's text into warm, friendly, natural English. Output ONLY the rewritten text, no explanations."
+};
+
+document.querySelectorAll('.tone').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tone').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    tone = btn.dataset.tone;
+  });
+});
+
+// ===== 4. 核心：调用 DeepSeek API 改写 =====
+document.getElementById('rewrite').addEventListener('click', async () => {
+  const input = document.getElementById('input').value.trim();
+  const output = document.getElementById('output');
+  const status = document.getElementById('status');
+
+  if (!input) { status.textContent = '⚠️ 先粘贴要改写的英文'; return; }
+
+  // 自动读取最新填写的 key（没点"保存"也能用）
+  const k = keyInput.value.trim();
+  if (k) { apiKey = k; localStorage.setItem('ds_api_key', k); }
+  if (!apiKey) { status.textContent = '⚠️ 请先在上方粘贴并保存 API Key'; return; }
+
+  status.textContent = '⏳ 改写中…';
+  output.value = '';
+
+  try {
+    // 双击 index.html 打开（file://）→ 直接调 DeepSeek API
+    // 用 node server.js 打开（http://localhost:3000）→ 走本地代理
+    const isDirect = location.protocol === 'file:';
+    const url = isDirect ? `${API_BASE}/chat/completions` : '/api/rewrite';
+
+    const body = { messages: [
+      { role: 'system', content: systemPrompts[tone] },
+      { role: 'user', content: input }
+    ], temperature: 0.7, stream: false };
+    if (isDirect) body.model = MODEL; else body.apiKey = apiKey;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(isDirect ? { Authorization: `Bearer ${apiKey}` } : {})
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`API 返回错误 ${res.status}：${errText.slice(0, 200)}`);
+    }
+
+    const data = await res.json();
+    output.value = data.choices[0].message.content.trim();
+    status.textContent = '✅ 完成';
+  } catch (err) {
+    status.textContent = '❌ 出错了：' + err.message;
+    console.error(err);
+  }
+});
+
+// ===== 5. 一键复制结果 =====
+document.getElementById('copy').addEventListener('click', async () => {
+  const output = document.getElementById('output');
+  if (!output.value) return;
+  try {
+    await navigator.clipboard.writeText(output.value);
+    document.getElementById('status').textContent = '✅ 已复制到剪贴板';
+  } catch (e) {
+    output.select();
+    document.execCommand('copy');
+    document.getElementById('status').textContent = '✅ 已复制（手动方式）';
+  }
+});
+</script>
+</body>
+</html>
